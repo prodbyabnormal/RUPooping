@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Closest Single‑Use Bathroom – KMZ Reader</title>
+  <!-- Leaflet -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+  <!-- JSZip for KMZ unzip -->
+  <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+  <style>
+    :root{--bg:#0b1020;--panel:#111831;--muted:#93a1c8;--accent:#7c9cff;--ok:#22c55e;--warn:#f59e0b;}
+    html,body{height:100%}
+    body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,Inter,Ubuntu,Helvetica,Arial;background:linear-gradient(180deg,#0b1020,#0b1020 60%,#0e1630);color:#e5ecff}
+    header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 20px;background:linear-gradient(180deg,rgba(255,255,255,.06),transparent);backdrop-filter:blur(8px);position:sticky;top:0;z-index:1000;border-bottom:1px solid rgba(124,156,255,.15)}
+    h1{font-size:18px;margin:0;letter-spacing:.2px}
+    .pill{display:inline-flex;gap:8px;align-items:center;background:rgba(124,156,255,.12);border:1px solid rgba(124,156,255,.25);padding:8px 12px;border-radius:999px}
+    .container{display:grid;grid-template-columns:380px 1fr;gap:16px;height:calc(100% - 64px);padding:16px}
+    #sidebar{background:var(--panel);border:1px solid rgba(124,156,255,.18);border-radius:18px;padding:14px;display:flex;flex-direction:column;gap:12px}
+    .row{display:flex;gap:10px;flex-wrap:wrap}
+    .btn{cursor:pointer;border:1px solid rgba(124,156,255,.3);background:rgba(124,156,255,.12);color:#e5ecff;padding:10px 12px;border-radius:12px;font-size:14px}
+    .btn:hover{background:rgba(124,156,255,.2)}
+    .btn.secondary{background:transparent}
+    input[type="file"]{display:none}
+    label.file{cursor:pointer}
+    .file-name{font-size:12px;color:var(--muted)}
+    .card{background:rgba(255,255,255,.03);border:1px solid rgba(124,156,255,.15);border-radius:14px;padding:12px}
+    .grid{display:grid;grid-template-columns:1fr;gap:8px}
+    .kvs{display:grid;grid-template-columns:auto 1fr;gap:6px 8px;font-size:13px;color:#d9e3ff}
+    .dim{color:var(--muted)}
+    .ok{color:var(--ok)}
+    .warn{color:var(--warn)}
+    #map{height:100%;border:1px solid rgba(124,156,255,.18);border-radius:18px}
+    .footer{font-size:12px;color:var(--muted);text-align:center;margin-top:auto}
+    .list{max-height:220px;overflow:auto}
+    .place-item{padding:8px;border-radius:10px;border:1px solid transparent}
+    .place-item:hover{background:rgba(124,156,255,.08);border-color:rgba(124,156,255,.18)}
+    .nearest{border-color:rgba(34,197,94,.5)!important;background:rgba(34,197,94,.1)}
+    a{color:var(--accent)}
+    @media(max-width:1000px){.container{grid-template-columns:1fr;height:auto}#map{height:60vh}}
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Closest Single‑Use Bathroom <span class="dim">• KMZ / KML Reader</span></h1>
+    <div class="pill"><span id="statusDot">🛰️</span><span id="statusText">Loading Rutgers KMZ…</span></div>
+  </header>
+
+  <div class="container">
+    <aside id="sidebar">
+      <div class="card grid">
+        <div class="row">
+          <input type="file" id="file" accept=".kmz,.kml" />
+          <label class="btn" for="file">📂 Load KMZ/KML</label>
+          <button class="btn" id="locBtn">📍 Use My Location</button>
+          <button class="btn secondary" id="manualBtn">✏️ Enter Location</button>
+          <button class="btn secondary" id="reloadBtn" title="Reload the preloaded map">🔁 Reload Rutgers KMZ</button>
+        </div>
+        <div class="file-name" id="fileName">Preloaded: rumap.kmz</div>
+      </div>
+
+      <div class="card grid">
+        <div class="kvs">
+          <div class="dim">You are here:</div><div id="youHere">—</div>
+          <div class="dim">Nearest bathroom:</div><div id="nearest">—</div>
+          <div class="dim">Distance:</div><div id="distance">—</div>
+          <div class="dim">Note:</div><div id="note">—</div>
+          <div class="dim">Navigate:</div><div id="nav">—</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <strong>All locations (<span id="count">0</span>)</strong>
+        <div class="list" id="list"></div>
+      </div>
+
+      <div class="footer">Tip: Drop a .kmz or .kml anywhere on the page to load it. Right‑click the map to set your location.</div>
+    </aside>
+
+    <main>
+      <div id="map"></div>
+    </main>
+  </div>
+
+<script>
+  const PRELOAD_URL = 'https://github.com/prodbyabnormal/RUPooping/raw/refs/heads/main/rumap.kmz';
+
+  // --- Map setup ---
+  const map = L.map('map', { zoomControl: true }).setView([40.5,-74.44], 13);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19,
+    attribution: '&copy; OpenStreetMap contributors'
+  }).addTo(map);
+
+  let userMarker = null;
+  let placeMarkers = [];
+  let places = []; // {name, lat, lng, note}
+
+  const el = (id) => document.getElementById(id);
+  const statusDot = el('statusDot');
+  const statusText = el('statusText');
+
+  function setStatus(text, tone=''){
+    statusText.textContent = text;
+    statusDot.textContent = tone==='ok' ? '✅' : tone==='warn' ? '⚠️' : '🛰️';
+  }
+
+  function fmtMeters(m){
+    if(m == null || isNaN(m)) return '—';
+    if(m < 1000) return `${m.toFixed(0)} m`;
+    return `${(m/1000).toFixed(2)} km`;
+  }
+
+  function escHtml(s=''){
+    return s.replace(/[&<>\"]/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c]));
+  }
+
+  function haversine(lat1, lon1, lat2, lon2){
+    const toRad = d => d*Math.PI/180;
+    const R = 6371000; // meters
+    const dLat = toRad(lat2-lat1);
+    const dLon = toRad(lon2-lon1);
+    const a = Math.sin(dLat/2)**2 + Math.cos(toRad(lat1))*Math.cos(toRad(lat2))*Math.sin(dLon/2)**2;
+    const c = 2*Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+    return R*c;
+  }
+
+  function clearPlaces(){
+    placeMarkers.forEach(m => map.removeLayer(m));
+    placeMarkers = [];
+    places = [];
+    el('list').innerHTML='';
+    el('count').textContent = '0';
+    el('nearest').textContent = '—';
+    el('distance').textContent = '—';
+    el('nav').textContent = '—';
+    el('note').textContent = '—';
+  }
+
+  // Parse KML string → places (reads name + description note)
+  function parseKML(kmlString){
+    const parser = new DOMParser();
+    const xml = parser.parseFromString(kmlString, 'text/xml');
+    const placemarks = Array.from(xml.getElementsByTagName('Placemark'));
+    const parsed = [];
+    for(const pm of placemarks){
+      const name = (pm.getElementsByTagName('name')[0]?.textContent || 'Unnamed').trim();
+      const descRaw = (pm.getElementsByTagName('description')[0]?.textContent || '').trim();
+      // Strip basic HTML tags if present
+      const tmp = document.createElement('div'); tmp.innerHTML = descRaw; const desc = tmp.textContent.trim();
+      const coordText = pm.getElementsByTagName('coordinates')[0]?.textContent?.trim();
+      if(!coordText) continue;
+      const first = coordText.split(/\s+/).filter(Boolean)[0];
+      if(!first) continue;
+      const [lonStr, latStr] = first.split(',');
+      const lat = parseFloat(latStr); const lng = parseFloat(lonStr);
+      if(Number.isFinite(lat) && Number.isFinite(lng)){
+        parsed.push({name, lat, lng, note: desc});
+      }
+    }
+    return parsed;
+  }
+
+  function addPlacesToMap(items){
+    const group = L.featureGroup();
+    items.forEach(p => {
+      const popup = `<strong>${escHtml(p.name)}</strong>${p.note ? `<div style='margin-top:6px;font-size:12px;opacity:.9'>${escHtml(p.note)}</div>`:''}`;
+      const marker = L.marker([p.lat, p.lng]).addTo(map).bindPopup(popup);
+      placeMarkers.push(marker);
+      group.addLayer(marker);
+    });
+    if(items.length){
+      map.fitBounds(group.getBounds().pad(0.2));
+    }
+    el('count').textContent = String(items.length);
+    // List UI
+    const list = el('list');
+    list.innerHTML='';
+    items.forEach((p, idx)=>{
+      const div = document.createElement('div');
+      div.className = 'place-item';
+      div.innerHTML = `<div><strong>${escHtml(p.name)}</strong></div>`+
+                      (p.note?`<div class=\"dim\">${escHtml(p.note)}</div>`:'')+
+                      `<div class=\"dim\">(${p.lat.toFixed(5)}, ${p.lng.toFixed(5)})</div>`;
+      div.onclick = () => {
+        map.setView([p.lat,p.lng], 17);
+        placeMarkers[idx].openPopup();
+      };
+      list.appendChild(div);
+    });
+  }
+
+  function updateNearest(){
+    if(!userMarker || !places.length) return;
+    const {lat, lng} = userMarker.getLatLng();
+    let best = null;
+    for(const p of places){
+      const d = haversine(lat,lng,p.lat,p.lng);
+      if(!best || d < best.dist) best = {p, dist:d};
+    }
+    if(!best) return;
+    const list = el('list');
+    Array.from(list.children).forEach(ch=>ch.classList.remove('nearest'));
+    const idx = places.findIndex(x=>x===best.p);
+    if(idx>=0) list.children[idx]?.classList.add('nearest');
+
+    el('nearest').textContent = best.p.name;
+    el('distance').textContent = fmtMeters(best.dist);
+    el('note').textContent = best.p.note || '—';
+    const gnav = `https://www.google.com/maps/dir/${lat},${lng}/${best.p.lat},${best.p.lng}`;
+    el('nav').innerHTML = `<a href=\"${gnav}\" target=\"_blank\" rel=\"noopener\">Open in Google Maps ↗</a>`;
+    if(window._line){ map.removeLayer(window._line); }
+    window._line = L.polyline([[lat,lng],[best.p.lat,best.p.lng]], {opacity:0.7}).addTo(map);
+  }
+
+  function setUserLocation(lat,lng, label='You'){
+    if(userMarker) map.removeLayer(userMarker);
+    userMarker = L.marker([lat,lng], {title: label, draggable:true}).addTo(map).bindPopup(`<strong>${label}</strong>`).openPopup();
+    el('youHere').textContent = `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+    map.setView([lat,lng], 15);
+    userMarker.on('moveend', updateNearest);
+    updateNearest();
+    setStatus('Location set', 'ok');
+  }
+
+  // Geolocation button
+  el('locBtn').addEventListener('click', ()=>{
+    if(!navigator.geolocation){ setStatus('Geolocation not supported', 'warn'); return; }
+    setStatus('Getting your location…');
+    navigator.geolocation.getCurrentPosition(pos=>{
+      const {latitude, longitude} = pos.coords;
+      setUserLocation(latitude, longitude);
+    }, err=>{
+      setStatus(`Location error: ${err.message}`, 'warn');
+    }, {enableHighAccuracy:true, timeout:10000, maximumAge:0});
+  });
+
+  // Manual entry
+  el('manualBtn').addEventListener('click', async ()=>{
+    const input = prompt('Enter your location as \"lat,lng\" or a place name (e.g., \"Rutgers Best Hall\").');
+    if(!input) return;
+    // Try lat,lng first
+    const m = input.trim().match(/^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/);
+    if(m){
+      const lat = parseFloat(m[1]), lng = parseFloat(m[2]);
+      if(Number.isFinite(lat) && Number.isFinite(lng)) return setUserLocation(lat,lng,'You');
+    }
+    // Fallback: try browser geocoder via map view (naive: pan & ask user to drop)
+    alert('Could not parse coordinates. As a workaround, pan the map and right‑click to set your location.');
+  });
+
+  // Allow right‑click to set location
+  map.on('contextmenu', (e)=>{
+    setUserLocation(e.latlng.lat, e.latlng.lng, 'You');
+  });
+
+  // File handling (KMZ/KML)
+  async function handleFile(file){
+    el('fileName').textContent = file.name;
+    clearPlaces();
+    try{
+      let kmlText = '';
+      if(file.name.toLowerCase().endsWith('.kmz')){
+        const arrayBuffer = await file.arrayBuffer();
+        const zip = await JSZip.loadAsync(arrayBuffer);
+        // Find first .kml entry (commonly doc.kml)
+        const kmlEntry = Object.values(zip.files).find(f=>f.name.toLowerCase().endsWith('.kml'));
+        if(!kmlEntry) throw new Error('No .kml file found inside the .kmz');
+        kmlText = await kmlEntry.async('text');
+      } else if(file.name.toLowerCase().endsWith('.kml')){
+        kmlText = await file.text();
+      } else {
+        throw new Error('Unsupported file type');
+      }
+      places = parseKML(kmlText);
+      if(!places.length) throw new Error('No placemarks with point coordinates found');
+      addPlacesToMap(places);
+      updateNearest();
+      setStatus('File loaded', 'ok');
+    }catch(err){
+      console.error(err);
+      setStatus('Load error', 'warn');
+      alert('Error loading file: '+ err.message);
+    }
+  }
+
+  // Load from URL (KMZ or KML)
+  async function loadFromUrl(url){
+    try{
+      setStatus('Fetching Rutgers KMZ…');
+      const res = await fetch(url, {mode:'cors'});
+      if(!res.ok) throw new Error(`HTTP ${res.status}`);
+      const ab = await res.arrayBuffer();
+      // assume KMZ if URL ends with .kmz
+      if(url.toLowerCase().endsWith('.kmz')){
+        const zip = await JSZip.loadAsync(ab);
+        const kmlEntry = Object.values(zip.files).find(f=>f.name.toLowerCase().endsWith('.kml'));
+        if(!kmlEntry) throw new Error('No .kml file found in KMZ');
+        const kmlText = await kmlEntry.async('text');
+        clearPlaces();
+        places = parseKML(kmlText);
+        if(!places.length) throw new Error('No placemarks with point coordinates found');
+        addPlacesToMap(places);
+        el('fileName').textContent = 'Preloaded: rumap.kmz';
+        setStatus('Rutgers KMZ loaded', 'ok');
+        updateNearest();
+      } else if(url.toLowerCase().endsWith('.kml')){
+        const kmlText = new TextDecoder().decode(new Uint8Array(ab));
+        clearPlaces();
+        places = parseKML(kmlText);
+        addPlacesToMap(places);
+        el('fileName').textContent = 'Preloaded: KML';
+        setStatus('Rutgers KML loaded', 'ok');
+        updateNearest();
+      } else {
+        throw new Error('URL must end with .kmz or .kml');
+      }
+    }catch(err){
+      console.error(err);
+      setStatus('Preload failed', 'warn');
+      alert('Could not preload KMZ: '+err.message+"\nYou can still use the \"Load KMZ/KML\" button to load a local file.");
+    }
+  }
+
+  el('file').addEventListener('change', (e)=>{
+    const f = e.target.files?.[0];
+    if(f) handleFile(f);
+  });
+
+  el('reloadBtn').addEventListener('click', ()=>loadFromUrl(PRELOAD_URL));
+
+  // Drag & drop anywhere
+  window.addEventListener('dragover', e=>{e.preventDefault();});
+  window.addEventListener('drop', e=>{
+    e.preventDefault();
+    const f = e.dataTransfer.files?.[0];
+    if(f) handleFile(f);
+  });
+
+  // Auto‑preload Rutgers KMZ
+  loadFromUrl(PRELOAD_URL);
+
+  // Nudge for location
+  setTimeout(()=>setStatus('Click “Use My Location” to get started'), 1600);
+</script>
+</body>
+</html>

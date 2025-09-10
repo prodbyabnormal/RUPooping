@@ -26,7 +26,7 @@
     label.file{cursor:pointer}
     .file-name{font-size:12px;color:var(--muted)}
     .card{background:rgba(255,255,255,.03);border:1px solid rgba(124,156,255,.15);border-radius:14px;padding:12px}
-    .grid{display:grid;grid-template-columns:1fr;gap:8px}
+    .grid{display:grid;grid-template-columns:auto 1fr;gap:6px 10px;align-items:start}
     .kvs{display:grid;grid-template-columns:auto 1fr;gap:6px 8px;font-size:13px;color:#d9e3ff}
     .dim{color:var(--muted)}
     .ok{color:var(--ok)}
@@ -49,7 +49,7 @@
 
   <div class="container">
     <aside id="sidebar">
-      <div class="card grid">
+      <div class="card" style="display:grid;gap:10px">
         <div class="row">
           <input type="file" id="file" accept=".kmz,.kml" />
           <label class="btn" for="file">📂 Load KMZ/KML</label>
@@ -60,12 +60,11 @@
       </div>
 
       <div class="card grid">
-        <div class="kvs">
-          <div class="dim">You are here:</div><div id="youHere">—</div>
-          <div class="dim">Nearest bathroom:</div><div id="nearest">—</div>
-          <div class="dim">Distance:</div><div id="distance">—</div>
-          <div class="dim">Navigate:</div><div id="nav">—</div>
-        </div>
+        <div class="dim">You are here:</div><div id="youHere">—</div>
+        <div class="dim">Nearest bathroom:</div><div id="nearest">—</div>
+        <div class="dim">Distance:</div><div id="distance">—</div>
+        <div class="dim">Note:</div><div id="note">—</div>
+        <div class="dim">Navigate:</div><div id="nav">—</div>
       </div>
 
       <div class="card">
@@ -74,11 +73,11 @@
       </div>
 
       <div class="card">
-        <strong>Note:</strong>
-        <p>This map shows single‑use bathrooms across Rutgers University. Accuracy may vary; always confirm signage at the location.</p>
+        <strong>Map notice:</strong>
+        <p class="dim">This map shows single‑use bathrooms across Rutgers University. Accuracy may vary; always confirm signage at the location.</p>
       </div>
 
-      <div class="footer">Tip: You can drop a .kmz or .kml file anywhere on this page to load it.</div>
+      <div class="footer">Tip: Drop a .kmz or .kml anywhere on the page to load it. Right‑click the map to set your location.</div>
     </aside>
 
     <main>
@@ -97,7 +96,7 @@
 
   let userMarker = null;
   let placeMarkers = [];
-  let places = [];
+  let places = []; // {name, lat, lng, note}
 
   const el = (id) => document.getElementById(id);
   const statusDot = el('statusDot');
@@ -114,9 +113,13 @@
     return `${(m/1000).toFixed(2)} km`;
   }
 
+  function escHtml(s=''){
+    return s.replace(/[&<>\"]/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c]));
+  }
+
   function haversine(lat1, lon1, lat2, lon2){
     const toRad = d => d*Math.PI/180;
-    const R = 6371000;
+    const R = 6371000; // meters
     const dLat = toRad(lat2-lat1);
     const dLon = toRad(lon2-lon1);
     const a = Math.sin(dLat/2)**2 + Math.cos(toRad(lat1))*Math.cos(toRad(lat2))*Math.sin(dLon/2)**2;
@@ -133,8 +136,10 @@
     el('nearest').textContent = '—';
     el('distance').textContent = '—';
     el('nav').textContent = '—';
+    el('note').textContent = '—';
   }
 
+  // Parse KML string → places (reads name + description as note)
   function parseKML(kmlString){
     const parser = new DOMParser();
     const xml = parser.parseFromString(kmlString, 'text/xml');
@@ -142,6 +147,9 @@
     const parsed = [];
     for(const pm of placemarks){
       const name = (pm.getElementsByTagName('name')[0]?.textContent || 'Unnamed').trim();
+      const descRaw = (pm.getElementsByTagName('description')[0]?.textContent || '').trim();
+      // Strip basic HTML if present
+      const tmp = document.createElement('div'); tmp.innerHTML = descRaw; const note = tmp.textContent.trim();
       const coordText = pm.getElementsByTagName('coordinates')[0]?.textContent?.trim();
       if(!coordText) continue;
       const first = coordText.split(/\s+/).filter(Boolean)[0];
@@ -149,7 +157,7 @@
       const [lonStr, latStr] = first.split(',');
       const lat = parseFloat(latStr); const lng = parseFloat(lonStr);
       if(Number.isFinite(lat) && Number.isFinite(lng)){
-        parsed.push({name, lat, lng});
+        parsed.push({name, lat, lng, note});
       }
     }
     return parsed;
@@ -158,7 +166,8 @@
   function addPlacesToMap(items){
     const group = L.featureGroup();
     items.forEach(p => {
-      const marker = L.marker([p.lat, p.lng]).addTo(map).bindPopup(`<strong>${p.name}</strong>`);
+      const popup = `<strong>${escHtml(p.name)}</strong>` + (p.note?`<div style='margin-top:6px;font-size:12px;opacity:.9'>${escHtml(p.note)}</div>`:'');
+      const marker = L.marker([p.lat, p.lng]).addTo(map).bindPopup(popup);
       placeMarkers.push(marker);
       group.addLayer(marker);
     });
@@ -171,7 +180,9 @@
     items.forEach((p, idx)=>{
       const div = document.createElement('div');
       div.className = 'place-item';
-      div.innerHTML = `<div><strong>${p.name}</strong></div><div class="dim">(${p.lat.toFixed(5)}, ${p.lng.toFixed(5)})</div>`;
+      div.innerHTML = `<div><strong>${escHtml(p.name)}</strong></div>`+
+                      (p.note?`<div class="dim">${escHtml(p.note)}</div>`:'')+
+                      `<div class="dim">(${p.lat.toFixed(5)}, ${p.lng.toFixed(5)})</div>`;
       div.onclick = () => {
         map.setView([p.lat,p.lng], 17);
         placeMarkers[idx].openPopup();
@@ -196,6 +207,7 @@
 
     el('nearest').textContent = best.p.name;
     el('distance').textContent = fmtMeters(best.dist);
+    el('note').textContent = best.p.note || '—';
     const gnav = `https://www.google.com/maps/dir/${lat},${lng}/${best.p.lat},${best.p.lng}`;
     el('nav').innerHTML = `<a href="${gnav}" target="_blank" rel="noopener">Open in Google Maps ↗</a>`;
     if(window._line){ map.removeLayer(window._line); }

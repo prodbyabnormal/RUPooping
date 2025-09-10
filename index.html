@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Closest Single‑Use Bathroom – KMZ Reader</title>
   <!-- Leaflet -->
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <!-- JSZip for KMZ unzip -->
   <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
   <style>
@@ -55,9 +55,8 @@
           <label class="btn" for="file">📂 Load KMZ/KML</label>
           <button class="btn" id="locBtn">📍 Use My Location</button>
           <button class="btn secondary" id="manualBtn">✏️ Enter Location</button>
-          <button class="btn secondary" id="reloadBtn" title="Reload the preloaded map">🔁 Reload Rutgers KMZ</button>
         </div>
-        <div class="file-name" id="fileName">Preloaded: rumap.kmz</div>
+        <div class="file-name" id="fileName">Preloading from GitHub…</div>
       </div>
 
       <div class="card grid">
@@ -65,7 +64,6 @@
           <div class="dim">You are here:</div><div id="youHere">—</div>
           <div class="dim">Nearest bathroom:</div><div id="nearest">—</div>
           <div class="dim">Distance:</div><div id="distance">—</div>
-          <div class="dim">Note:</div><div id="note">—</div>
           <div class="dim">Navigate:</div><div id="nav">—</div>
         </div>
       </div>
@@ -75,7 +73,12 @@
         <div class="list" id="list"></div>
       </div>
 
-      <div class="footer">Tip: Drop a .kmz or .kml anywhere on the page to load it. Right‑click the map to set your location.</div>
+      <div class="card">
+        <strong>Note:</strong>
+        <p>This map shows single‑use bathrooms across Rutgers University. Accuracy may vary; always confirm signage at the location.</p>
+      </div>
+
+      <div class="footer">Tip: You can drop a .kmz or .kml file anywhere on this page to load it.</div>
     </aside>
 
     <main>
@@ -84,9 +87,8 @@
   </div>
 
 <script>
-  const PRELOAD_URL = 'https://github.com/prodbyabnormal/RUPooping/raw/refs/heads/main/rumap.kmz';
+  const PRELOAD_URL = 'https://raw.githubusercontent.com/prodbyabnormal/RUPooping/main/rumap.kmz';
 
-  // --- Map setup ---
   const map = L.map('map', { zoomControl: true }).setView([40.5,-74.44], 13);
   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
     maxZoom: 19,
@@ -95,7 +97,7 @@
 
   let userMarker = null;
   let placeMarkers = [];
-  let places = []; // {name, lat, lng, note}
+  let places = [];
 
   const el = (id) => document.getElementById(id);
   const statusDot = el('statusDot');
@@ -112,13 +114,9 @@
     return `${(m/1000).toFixed(2)} km`;
   }
 
-  function escHtml(s=''){
-    return s.replace(/[&<>\"]/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c]));
-  }
-
   function haversine(lat1, lon1, lat2, lon2){
     const toRad = d => d*Math.PI/180;
-    const R = 6371000; // meters
+    const R = 6371000;
     const dLat = toRad(lat2-lat1);
     const dLon = toRad(lon2-lon1);
     const a = Math.sin(dLat/2)**2 + Math.cos(toRad(lat1))*Math.cos(toRad(lat2))*Math.sin(dLon/2)**2;
@@ -135,10 +133,8 @@
     el('nearest').textContent = '—';
     el('distance').textContent = '—';
     el('nav').textContent = '—';
-    el('note').textContent = '—';
   }
 
-  // Parse KML string → places (reads name + description note)
   function parseKML(kmlString){
     const parser = new DOMParser();
     const xml = parser.parseFromString(kmlString, 'text/xml');
@@ -146,9 +142,6 @@
     const parsed = [];
     for(const pm of placemarks){
       const name = (pm.getElementsByTagName('name')[0]?.textContent || 'Unnamed').trim();
-      const descRaw = (pm.getElementsByTagName('description')[0]?.textContent || '').trim();
-      // Strip basic HTML tags if present
-      const tmp = document.createElement('div'); tmp.innerHTML = descRaw; const desc = tmp.textContent.trim();
       const coordText = pm.getElementsByTagName('coordinates')[0]?.textContent?.trim();
       if(!coordText) continue;
       const first = coordText.split(/\s+/).filter(Boolean)[0];
@@ -156,7 +149,7 @@
       const [lonStr, latStr] = first.split(',');
       const lat = parseFloat(latStr); const lng = parseFloat(lonStr);
       if(Number.isFinite(lat) && Number.isFinite(lng)){
-        parsed.push({name, lat, lng, note: desc});
+        parsed.push({name, lat, lng});
       }
     }
     return parsed;
@@ -165,8 +158,7 @@
   function addPlacesToMap(items){
     const group = L.featureGroup();
     items.forEach(p => {
-      const popup = `<strong>${escHtml(p.name)}</strong>${p.note ? `<div style='margin-top:6px;font-size:12px;opacity:.9'>${escHtml(p.note)}</div>`:''}`;
-      const marker = L.marker([p.lat, p.lng]).addTo(map).bindPopup(popup);
+      const marker = L.marker([p.lat, p.lng]).addTo(map).bindPopup(`<strong>${p.name}</strong>`);
       placeMarkers.push(marker);
       group.addLayer(marker);
     });
@@ -174,15 +166,12 @@
       map.fitBounds(group.getBounds().pad(0.2));
     }
     el('count').textContent = String(items.length);
-    // List UI
     const list = el('list');
     list.innerHTML='';
     items.forEach((p, idx)=>{
       const div = document.createElement('div');
       div.className = 'place-item';
-      div.innerHTML = `<div><strong>${escHtml(p.name)}</strong></div>`+
-                      (p.note?`<div class=\"dim\">${escHtml(p.note)}</div>`:'')+
-                      `<div class=\"dim\">(${p.lat.toFixed(5)}, ${p.lng.toFixed(5)})</div>`;
+      div.innerHTML = `<div><strong>${p.name}</strong></div><div class="dim">(${p.lat.toFixed(5)}, ${p.lng.toFixed(5)})</div>`;
       div.onclick = () => {
         map.setView([p.lat,p.lng], 17);
         placeMarkers[idx].openPopup();
@@ -207,9 +196,8 @@
 
     el('nearest').textContent = best.p.name;
     el('distance').textContent = fmtMeters(best.dist);
-    el('note').textContent = best.p.note || '—';
     const gnav = `https://www.google.com/maps/dir/${lat},${lng}/${best.p.lat},${best.p.lng}`;
-    el('nav').innerHTML = `<a href=\"${gnav}\" target=\"_blank\" rel=\"noopener\">Open in Google Maps ↗</a>`;
+    el('nav').innerHTML = `<a href="${gnav}" target="_blank" rel="noopener">Open in Google Maps ↗</a>`;
     if(window._line){ map.removeLayer(window._line); }
     window._line = L.polyline([[lat,lng],[best.p.lat,best.p.lng]], {opacity:0.7}).addTo(map);
   }
@@ -224,7 +212,6 @@
     setStatus('Location set', 'ok');
   }
 
-  // Geolocation button
   el('locBtn').addEventListener('click', ()=>{
     if(!navigator.geolocation){ setStatus('Geolocation not supported', 'warn'); return; }
     setStatus('Getting your location…');
@@ -236,26 +223,21 @@
     }, {enableHighAccuracy:true, timeout:10000, maximumAge:0});
   });
 
-  // Manual entry
   el('manualBtn').addEventListener('click', async ()=>{
-    const input = prompt('Enter your location as \"lat,lng\" or a place name (e.g., \"Rutgers Best Hall\").');
+    const input = prompt('Enter your location as "lat,lng" or a place name (e.g., "Rutgers Best Hall").');
     if(!input) return;
-    // Try lat,lng first
     const m = input.trim().match(/^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/);
     if(m){
       const lat = parseFloat(m[1]), lng = parseFloat(m[2]);
       if(Number.isFinite(lat) && Number.isFinite(lng)) return setUserLocation(lat,lng,'You');
     }
-    // Fallback: try browser geocoder via map view (naive: pan & ask user to drop)
     alert('Could not parse coordinates. As a workaround, pan the map and right‑click to set your location.');
   });
 
-  // Allow right‑click to set location
   map.on('contextmenu', (e)=>{
     setUserLocation(e.latlng.lat, e.latlng.lng, 'You');
   });
 
-  // File handling (KMZ/KML)
   async function handleFile(file){
     el('fileName').textContent = file.name;
     clearPlaces();
@@ -264,7 +246,6 @@
       if(file.name.toLowerCase().endsWith('.kmz')){
         const arrayBuffer = await file.arrayBuffer();
         const zip = await JSZip.loadAsync(arrayBuffer);
-        // Find first .kml entry (commonly doc.kml)
         const kmlEntry = Object.values(zip.files).find(f=>f.name.toLowerCase().endsWith('.kml'));
         if(!kmlEntry) throw new Error('No .kml file found inside the .kmz');
         kmlText = await kmlEntry.async('text');
@@ -285,52 +266,11 @@
     }
   }
 
-  // Load from URL (KMZ or KML)
-  async function loadFromUrl(url){
-    try{
-      setStatus('Fetching Rutgers KMZ…');
-      const res = await fetch(url, {mode:'cors'});
-      if(!res.ok) throw new Error(`HTTP ${res.status}`);
-      const ab = await res.arrayBuffer();
-      // assume KMZ if URL ends with .kmz
-      if(url.toLowerCase().endsWith('.kmz')){
-        const zip = await JSZip.loadAsync(ab);
-        const kmlEntry = Object.values(zip.files).find(f=>f.name.toLowerCase().endsWith('.kml'));
-        if(!kmlEntry) throw new Error('No .kml file found in KMZ');
-        const kmlText = await kmlEntry.async('text');
-        clearPlaces();
-        places = parseKML(kmlText);
-        if(!places.length) throw new Error('No placemarks with point coordinates found');
-        addPlacesToMap(places);
-        el('fileName').textContent = 'Preloaded: rumap.kmz';
-        setStatus('Rutgers KMZ loaded', 'ok');
-        updateNearest();
-      } else if(url.toLowerCase().endsWith('.kml')){
-        const kmlText = new TextDecoder().decode(new Uint8Array(ab));
-        clearPlaces();
-        places = parseKML(kmlText);
-        addPlacesToMap(places);
-        el('fileName').textContent = 'Preloaded: KML';
-        setStatus('Rutgers KML loaded', 'ok');
-        updateNearest();
-      } else {
-        throw new Error('URL must end with .kmz or .kml');
-      }
-    }catch(err){
-      console.error(err);
-      setStatus('Preload failed', 'warn');
-      alert('Could not preload KMZ: '+err.message+"\nYou can still use the \"Load KMZ/KML\" button to load a local file.");
-    }
-  }
-
   el('file').addEventListener('change', (e)=>{
     const f = e.target.files?.[0];
     if(f) handleFile(f);
   });
 
-  el('reloadBtn').addEventListener('click', ()=>loadFromUrl(PRELOAD_URL));
-
-  // Drag & drop anywhere
   window.addEventListener('dragover', e=>{e.preventDefault();});
   window.addEventListener('drop', e=>{
     e.preventDefault();
@@ -338,11 +278,23 @@
     if(f) handleFile(f);
   });
 
-  // Auto‑preload Rutgers KMZ
-  loadFromUrl(PRELOAD_URL);
+  async function preloadKMZ(url){
+    try{
+      const resp = await fetch(url);
+      if(!resp.ok) throw new Error('HTTP '+resp.status);
+      const blob = await resp.blob();
+      const file = new File([blob], 'preloaded.kmz', {type:'application/vnd.google-earth.kmz'});
+      await handleFile(file);
+      el('fileName').textContent = 'Preloaded: rumap.kmz';
+      setStatus('Rutgers KMZ loaded', 'ok');
+    }catch(err){
+      console.error('Preload failed', err);
+      setStatus('Preload failed', 'warn');
+    }
+  }
 
-  // Nudge for location
-  setTimeout(()=>setStatus('Click “Use My Location” to get started'), 1600);
+  preloadKMZ(PRELOAD_URL);
+  setTimeout(()=>setStatus('Click “Use My Location” to get started'), 800);
 </script>
 </body>
 </html>
